@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use ClinSig, please cite the software and the accompanying research letter."
+title: "ClinSig: reporting clinical and statistical significance"
+version: 1.2.0
+date-released: 2026-12-19
+license: MIT
+authors:
+  - family-names: Kuo
+    given-names: Paul C.
+    affiliation: "USF Morsani College of Medicine"
+repository-code: "https://github.com/[USER]/clinsig"
+doi: "[Zenodo DOI after archiving]"
