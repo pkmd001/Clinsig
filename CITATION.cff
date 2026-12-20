@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use ClinSig, please cite the software and the accompanying research letter."
 title: "ClinSig: reporting clinical and statistical significance"
-version: 1.2.0
-date-released: 2026-12-19
+version: 1.6.0
+date-released: 2026-12-20
 license: MIT
 authors:
   - family-names: Kuo

@@ -3,6 +3,10 @@ Z3 proof that the clinical-significance classification rule in clinsig.py
 is exhaustive and mutually exclusive: for every real CI [L, U] with L <= U
 and every MCID M > 0, exactly one category applies.
 
+It also proves the tipping points (the MCIDs at which the label changes)
+are exact: meaningful benefit iff 0 < M <= L; meaningful harm iff
+0 < M <= -U; trivial iff M > max(-L, U).
+
 It also proves the rule agrees with the plain-language intent:
   * "trivial" implies the whole CI lies strictly inside (-M, M)
   * a CI that excludes zero yet is "trivial" is possible (statistically
@@ -17,7 +21,7 @@ import itertools
 
 from z3 import And, Implies, Not, Or, Real, Solver, sat, unsat
 
-from clinsig import CATEGORIES, _rule
+from clinsig import CATEGORIES, _rule, _tipping_rule
 
 L, U, M = Real("L"), Real("U"), Real("M")
 domain = And(L <= U, M > 0)
@@ -46,6 +50,9 @@ def possible(claim, name):
 
 ok = True
 ok &= prove(Or(*cats.values()), "exhaustive: every CI gets a category")
+tips = _tipping_rule(L, U, M, And, Or, Not)
+for c, cond in tips.items():
+    ok &= prove(cats[c] == cond, f"tipping point: {c} exactly when its MCID condition holds")
 for a, b in itertools.combinations(CATEGORIES, 2):
     ok &= prove(Not(And(cats[a], cats[b])), f"exclusive: {a} / {b}")
 

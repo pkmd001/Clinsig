@@ -1,8 +1,12 @@
-# ClinSig v1.2.0 — reporting clinical and statistical significance
+# ClinSig v1.6.0 — reporting clinical and statistical significance
 
 ClinSig writes a standardized results statement for binary outcomes, so no number or classification is transcribed by hand. It classifies each result as clinically meaningful (benefit or harm), clinically trivial, or inconclusive by comparing the 95% CI of the absolute risk difference with a prespecified minimal clinically important difference (MCID). Statistical significance is reported separately.
 
 ClinSig operationalizes established principles (equivalence testing, GRADE imprecision thresholds, Man-Son-Hing et al. 2002); it is not a new statistical test. Every classification is conditional on the MCID the investigator specifies.
+
+## Web calculator
+
+For single comparisons without programming: **https://pkmd001.github.io/Clinsig/** (source in `docs/index.html`). It runs the same rule and produces the same statements as `clinsig.py`, entirely in the browser. Batch processing, multiplicity adjustment and the Z3 proof remain in the Python package.
 
 ## Files
 - `clinsig.py`: `report(...)` for unadjusted 2×2 counts and `report_adjusted(...)` for externally estimated (adjusted) risk differences, plus helpers: Newcombe CI, RR/OR, NNT, Benjamini-Hochberg q values and E-values.
@@ -19,7 +23,7 @@ pytest -q                  # tests
 ```
 
 ## Two statements per outcome
-- **Core** (`r.core_sentence`, about 50 words): event rates, risk difference with CI, relative effect, MCID, classification, statistical significance, and whether the classification holds at half and double the MCID. Suited to abstracts, tables and Results text.
+- **Core** (`r.core_sentence`, about 50 words): event rates, risk difference with CI, relative effect, MCID, classification, statistical significance, and the threshold NNT at which the result would be clinically meaningful. Suited to abstracts, tables and Results text.
 - **Extended** (`r.sentence`): adds the number of patients per additional or avoided event, multiplicity, specification robustness, the E-value, a negative control, effects per 1,000 patients and per year, and a statement that observational associations are not necessarily causal.
 
 ## Usage
@@ -44,6 +48,34 @@ a = report_adjusted("30-day mortality", "Robotic", "Laparoscopic",
                     p_value=0.001)                    # optional; never reconstructed from the CI
 ```
 `design="observational"` (default) words effects as associations ("1 additional death per 372 patients"); `design="trial"` uses number needed to treat or harm.
+
+## Tipping points: the MCID (or NNT) at which a result becomes clinically significant
+For a benefit-oriented 95% CI [L, U], the classification changes at only two MCIDs:
+- **meaningful benefit** for any MCID ≤ L (threshold NNT ≥ 100/L), if L > 0; **meaningful harm** for any MCID ≤ −U (threshold NNT ≥ 100/−U), if U < 0. The threshold NNT (100/MCID) applies in either direction, because the MCID is symmetric
+- **clinically trivial** for any MCID > max(−L, U)
+- **inconclusive** in between
+
+ClinSig reports these in every extended statement and in `report.tipping`, so readers can apply their own threshold. Z3 proves the tipping points are exact for every CI and MCID. Displayed values are rounded conservatively, so a displayed threshold always gives the stated category.
+```python
+from clinsig import tipping_points
+tipping_points(0.40, 2.61)   # benefit-oriented CI in percentage points
+```
+Example (surgeon's-birthday study): "clinically meaningful harm for any MCID up to 0.39 percentage points (threshold NNT 251 or more), clinically trivial for any MCID above 2.61 percentage points (threshold NNT below 39), and inconclusive in between."
+
+## MCID from a threshold NNT
+Clinicians often think in numbers needed to treat. A threshold NNT judged worthwhile converts directly: **MCID (percentage points) = 100 / NNT**.
+
+| Threshold NNT | 10 | 20 | 50 | 100 | 200 |
+|---|---|---|---|---|---|
+| MCID (points) | 10 | 5 | 2 | 1 | 0.5 |
+
+```python
+from clinsig import mcid_from_nnt
+mcid_from_nnt(50)   # 2.0
+report_adjusted("30-day mortality", "A", "B", -3.0, -4.5, -2.2, None, "surgeon survey", mcid_nnt=50)
+# "... With a prespecified MCID of ±2 percentage points (threshold NNT 50; surgeon survey) ..."
+```
+Use the NNT judged clinically worthwhile for the outcome's time horizon, not the study's observed NNT. Supplying both `mcid_pp` and a conflicting `mcid_nnt` is an error. At 1:1 weighting, the break-even threshold below is the point where the number of patients treated per event prevented equals the number treated per added harm.
 
 ## Weighted break-even benefit threshold (optional, supplementary)
 For an intervention with a quantifiable added risk of harm, ClinSig can report a weighted break-even benefit threshold, `harm_weight × harm_pp`: the minimum benefit needed to offset the specified harm under an assumed weighting (default 1:1). It is a **reference for choosing an MCID**, not a validated MCID and not a determination of net clinical benefit, and it **never replaces the ±MCID** used for classification: it says how much benefit offsets the harm, not how much worsening of the primary outcome is acceptable.
@@ -78,6 +110,7 @@ Anchor- and distribution-based methods are designed for patient-reported scores,
 python clinsig_batch.py outcomes.csv results.csv --markdown results.md
 ```
 - Required for every row: `outcome, intervention, comparator, mcid_pp, mcid_source, benefit`, plus EITHER `x_int, n_int, x_cmp, n_cmp` (counts) OR `adj_ard_pp, adj_ci_lower_pp, adj_ci_upper_pp` (adjusted estimate, percentage points). Optional for adjusted rows: `estimation_method, rate_int_pct, rate_cmp_pct, p_value`. An adjusted row in a family of more than 1 outcome must supply its model-derived `p_value` for multiplicity adjustment.
+- `mcid_nnt` (optional): threshold NNT; leave `mcid_pp` blank and the MCID is 100 / `mcid_nnt`. Output adds `mcid_used_pp`, plus `tip_meaningful_max_mcid_pp` and `tip_trivial_above_mcid_pp` for every row.
 - `mcid_status`: `prespecified` (default), `illustrative` or `post hoc`; it is printed in both statements.
 - `harm_pp, harm_weight, harm_label` (optional): report the supplementary break-even threshold. `harm_weight` must be > 0. Output adds `breakeven_pp`, `breakeven_status`, `mcid_below_breakeven`.
 - Every supplied `p_value` must lie between 0 and 1.
@@ -107,11 +140,16 @@ python clinsig_batch.py outcomes.csv results.csv --markdown results.md
 
 ## Testing and verification
 ```
-python verify_rule.py        # Z3 proof of the decision rule (30 checks)
-python -m pytest -q          # 64 tests, including Hypothesis property-based tests
+python verify_rule.py        # Z3 proof of the decision rule (33 checks)
+python -m pytest -q          # 77 tests, including Hypothesis property-based tests
 ```
 
 ## Changelog
+- **1.6.0**: the core statement now ends with the threshold NNT at which the result would be clinically meaningful (or states that no threshold can make it so when the CI includes 0), replacing the half/double-MCID sentence, which remains in the extended statement.
+- **1.5.0**: one term for thresholds: "threshold NNT" (100/MCID) in both directions; observed effects worded as patients per additional or fewer event for trials as well as observational data (Altman NNT notation kept when the CI includes 0).
+- **1.4.1**: `estimate_type` argument for supplied estimates (e.g., `estimate_type=""` for a trial's Kaplan-Meier risk difference, which is not adjusted).
+- **1.4.0**: tipping points: the MCIDs and threshold NNTs/NNHs at which the classification changes (`tipping_points`, extended statement, `report.tipping`, batch columns), proved exact with Z3 and rounded conservatively for display.
+- **1.3.0**: MCID from a threshold NNT (`mcid_from_nnt`, `mcid_nnt` argument and batch column), stated in both statements.
 - **1.2.0**: break-even threshold made supplementary (`breakeven_threshold`; never substituted for the ±MCID), status vs the benefit CI, infeasible thresholds (>100 points) reported; displayed CI limits keep the MCID's precision and stay on the correct side of ±MCID; scientific notation for tiny values; `harm_weight` and every `p_value` validated in batch mode; minimum dependency versions tested.
 - **1.1.0**: break-even MCID (`breakeven_mcid`, `harm_pp`/`harm_weight`/`harm_label`), flag when a supplied MCID is below break-even, `break-even` MCID status, batch columns.
 - **1.0.0**: corrected favorable-outcome wording; exact classification at MCID boundaries for adjusted inputs; no P-value reconstruction for adjusted inputs; MCID status (prespecified/illustrative/post hoc); unadjusted/adjusted labels; E-value restricted to RR; zero-event handling; input validation for P values; robust formatting of very small CIs.

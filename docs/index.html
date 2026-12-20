@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClinSig calculator</title>
+<meta name="claude:search" content="A calculator that classifies a binary-outcome comparison as clinically meaningful, trivial or inconclusive by comparing the 95% confidence interval of the absolute risk difference with a minimal clinically important difference or threshold number needed to treat. Enter event counts or an adjusted risk difference and get a ready-to-paste statement, tipping points and a chart of the interval against the clinical margins. Also known as an MCID calculator or clinical significance checker.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16191c);--panel:light-dark(#d5dbe0,#22272c);--ink:light-dark(#0c0d0e,#eef1f3);--mute:light-dark(#4a535b,#a7b0b8);--line:light-dark(#b9c2c9,#3a4249);--red:#e8251a;--field:light-dark(#ffffff,#121417);--ok:light-dark(#0c0d0e,#eef1f3)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;font-weight:600;line-height:1.05;margin:0}
+.band{padding-block:clamp(20px,3vw,40px);padding-left:max(4vw,16px);padding-right:max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+button,input,select{font:inherit;font-size:16px;color:var(--ink)}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band" style="background:var(--panel);padding-block:clamp(18px,2.5vw,28px)">
+<style>
+header .wrap{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between}
+header h1{font-size:clamp(30px,4vw,44px)}
+header p{margin:0;color:var(--mute);max-width:62ch}
+header a{color:inherit}
+</style>
+<div class="wrap">
+<h1>ClinSig calculator</h1>
+<p>Compares the 95% CI of an absolute risk difference with your clinical threshold and writes the statement for your Results section. Same rule and wording as the <a href="https://github.com/pkmd001/Clinsig">ClinSig v1.6.0</a> Python package.</p>
+</div>
+</header>
+
+<main class="band">
+<style>
+main .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,3vw,40px);align-items:start}
+@media(max-width:860px){main .wrap{grid-template-columns:minmax(0,1fr)}}
+form{display:grid;gap:18px}
+fieldset{border:0;border-top:2px solid var(--ink);margin:0;padding:12px 0 0;display:grid;gap:12px}
+legend{font-family:"Inter Tight",sans-serif;font-weight:600;font-size:15px;padding:0 8px 0 0}
+label{display:grid;gap:4px;font-size:14px;color:var(--mute);font-weight:500}
+input,select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--field)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.row label{grid-template-rows:1fr auto}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg label{flex:1;display:block;position:relative;color:var(--ink);font-size:15px}
+.seg input{position:absolute;opacity:0;inset:0;min-height:0;cursor:pointer}
+.seg span{display:flex;align-items:center;justify-content:center;min-height:44px;padding:6px 10px;text-align:center;line-height:1.2}
+.seg input:checked+span{background:var(--ink);color:var(--bg)}
+.seg input:focus-visible+span{outline:3px solid var(--red);outline-offset:-3px}
+.presets{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;color:var(--mute)}
+.presets button{min-height:40px;padding:6px 12px;border:1px solid var(--line);border-radius:20px;background:var(--field);cursor:pointer}
+.presets button:hover{border-color:var(--ink)}
+details summary{cursor:pointer;font-family:"Inter Tight",sans-serif;font-weight:600;min-height:44px;display:flex;align-items:center}
+details[open] summary{margin-bottom:8px}
+.hint{font-size:13px;color:var(--mute);margin:0}
+.hide{display:none!important}
+</style>
+<div class="wrap">
+<form id="f" autocomplete="off">
+<div class="presets"><span>Load an example:</span>
+<button type="button" data-p="friday">Friday vs Monday</button>
+<button type="button" data-p="birthday">Surgeon's birthday</button>
+<button type="button" data-p="acst">ACST-1 carotid</button>
+</div>
+
+<fieldset><legend>Comparison</legend>
+<label>Outcome<input id="outcome" value="30-day mortality"></label>
+<div class="row">
+<label>Intervention or exposure<input id="intervention" value="Friday surgery"></label>
+<label>Comparator<input id="comparator" value="Monday surgery"></label>
+</div>
+<div class="row">
+<label>Which is better?<select id="benefit"><option value="decrease">Lower rate is better</option><option value="increase">Higher rate is better</option></select></label>
+<label>Study design<select id="design"><option value="observational">Observational</option><option value="trial">Randomized trial</option></select></label>
+</div>
+<div class="row">
+<label>Event noun, plural<input id="unit" value="deaths"></label>
+<label>Decimals shown<select id="dec"><option>0</option><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+</div>
+</fieldset>
+
+<fieldset><legend>Data</legend>
+<div class="seg" role="radiogroup" aria-label="Data type">
+<label><input type="radio" name="mode" id="mode-counts" value="counts" checked><span>Event counts</span></label>
+<label><input type="radio" name="mode" id="mode-adj" value="adjusted"><span>Adjusted estimate</span></label>
+</div>
+<div id="counts" class="row" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+<label>Events, intervention<input id="x1" inputmode="numeric" value="5455"></label>
+<label>Patients, intervention<input id="n1" inputmode="numeric" value="669184"></label>
+<label>Events, comparator<input id="x2" inputmode="numeric" value="4152"></label>
+<label>Patients, comparator<input id="n2" inputmode="numeric" value="759969"></label>
+<label>Relative effect<select id="ratio"><option>RR</option><option>OR</option></select></label>
+</div>
+<div id="adj" class="hide" style="display:grid;gap:12px">
+<p class="hint">Risk difference = intervention minus comparator, in percentage points.</p>
+<div class="row">
+<label>Risk difference<input id="ard" inputmode="decimal" value=""></label>
+<label>95% CI lower<input id="lo" inputmode="decimal" value=""></label>
+<label>95% CI upper<input id="hi" inputmode="decimal" value=""></label>
+</div>
+<div class="row">
+<label>Rate, intervention % (optional)<input id="ri" inputmode="decimal"></label>
+<label>Rate, comparator % (optional)<input id="rc" inputmode="decimal"></label>
+</div>
+<div class="row">
+<label>Estimate label<input id="etype" value="adjusted"></label>
+<label>Method (optional)<input id="emeth" placeholder="eg, propensity-matched"></label>
+</div>
+<div class="row">
+<label>Ratio (optional)<select id="rname"><option value="">None</option><option>RR</option><option>OR</option><option>HR</option></select></label>
+<label>Estimate<input id="rest" inputmode="decimal"></label>
+<label>CI lower<input id="rlo" inputmode="decimal"></label>
+<label>CI upper<input id="rhi" inputmode="decimal"></label>
+</div>
+</div>
+</fieldset>
+
+<fieldset><legend>Clinical threshold</legend>
+<div class="seg" role="radiogroup" aria-label="Threshold type">
+<label><input type="radio" name="tmode" id="t-nnt" value="nnt" checked><span>Threshold NNT</span></label>
+<label><input type="radio" name="tmode" id="t-pp" value="pp"><span>MCID, percentage points</span></label>
+</div>
+<div class="row">
+<label id="tlab">Threshold NNT<input id="tval" inputmode="decimal" value="200"></label>
+<label>Status<select id="status"><option>prespecified</option><option selected>illustrative</option><option>post hoc</option></select></label>
+</div>
+<p class="hint" id="tconv"></p>
+<label>Source of threshold (optional)<input id="source" placeholder="eg, Delphi panel of surgeons"></label>
+</fieldset>
+
+<details id="more"><summary>Optional: break-even threshold and annual volume</summary>
+<div style="display:grid;gap:12px">
+<p class="hint">If the intervention adds a risk of harm, ClinSig reports the benefit needed to offset it (added harm × weight). It never replaces the MCID.</p>
+<div class="row">
+<label>Added harm, pp<input id="harm" inputmode="decimal"></label>
+<label>Harm weight<input id="hw" inputmode="decimal" value="1"></label>
+</div>
+<label>Harm label<input id="hl" placeholder="eg, perioperative stroke or death"></label>
+<label>Annual volume<input id="vol" inputmode="numeric" placeholder="eg, 2500"></label>
+</div>
+</details>
+</form>
+<section id="out" aria-live="polite">
+<style>
+#out{display:grid;gap:20px;position:sticky;top:16px}
+@media(max-width:860px){#out{position:static}}
+.verdict{background:var(--panel);border-radius:10px;padding:clamp(16px,2.4vw,26px);display:grid;gap:8px}
+.verdict .cat{font-family:"Inter Tight",sans-serif;font-weight:700;font-size:clamp(30px,4.4vw,48px);line-height:1.02}
+.verdict .sub{font-size:17px;margin:0}
+.verdict .nnt{font-size:16px;margin:0;color:var(--mute)}
+.err{background:light-dark(#fde8e6,#3a1714);border-left:4px solid var(--red);padding:12px 14px;border-radius:6px;margin:0}
+figure{margin:0;display:grid;gap:6px}
+figcaption{font-size:14px;color:var(--mute)}
+svg{width:100%;display:block;overflow:visible}
+.stmt{border-top:2px solid var(--ink);padding-top:12px;display:grid;gap:10px}
+.stmt h2{font-size:20px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.stmt p{margin:0;font-size:16px}
+.copy{min-height:40px;padding:6px 14px;border:1px solid var(--ink);border-radius:6px;background:var(--bg);cursor:pointer;font-size:14px;font-family:Inter,sans-serif;font-weight:600;flex:none}
+.copy:hover{background:var(--ink);color:var(--bg)}
+.ext{font-size:15px;color:var(--ink);line-height:1.6}
+</style>
+<p class="err hide" id="err"></p>
+<div class="verdict" id="verdict">
+<div class="cat" id="cat">Clinically trivial</div>
+<p class="sub" id="sig">Statistically significant (95% CI excludes 0)</p>
+<p class="nnt" id="nnt"></p>
+</div>
+<figure>
+<svg id="ci" height="150" role="img" aria-label="95% confidence interval against the clinical margins"></svg>
+<figcaption>The 95% CI of the risk difference, oriented so that right is better for the intervention, against the ±MCID margins.</figcaption>
+</figure>
+<figure>
+<svg id="tip" height="96" role="img" aria-label="Classification across all thresholds"></svg>
+<figcaption>How the classification changes across thresholds. The red marker is your threshold.</figcaption>
+</figure>
+<div class="stmt">
+<h2>Core statement <button type="button" class="copy" data-c="core">Copy</button></h2>
+<p id="core"></p>
+</div>
+<div class="stmt">
+<h2>Extended statement <button type="button" class="copy" data-c="ext">Copy</button></h2>
+<p id="ext" class="ext"></p>
+</div>
+</section>
+</div>
+</main>
+
+<footer class="band" style="background:var(--panel)">
+<style>footer p{margin:0 auto;max-width:1240px;font-size:14px;color:var(--mute)}footer a{color:inherit}</style>
+<p>Examples use published data: Aylin et al, BMJ 2013 (Friday vs Monday); Kato et al, BMJ 2020 (surgeon's birthday); Halliday et al, Lancet 2004 (ACST-1, with 3.1% used as a hypothetical added harm). Thresholds in the examples are illustrative. Unadjusted intervals use the Newcombe hybrid score method. Batch processing, Z3 proof and tests: <a href="https://github.com/pkmd001/Clinsig">github.com/pkmd001/Clinsig</a>. Nothing you enter leaves your browser.</p>
+</footer>
+<script>
+// ClinSig core, JavaScript port of clinsig.py v1.6.0 (decision rule, statistics, statements).
+// Kept line-for-line parallel to the Python so the web form gives the same text as the package.
+const ClinSig = (() => {
+  const Z95 = 1.959963984540054;
+  const LABELS = {
+    meaningful_benefit: "a clinically meaningful benefit",
+    meaningful_harm: "a clinically meaningful harm",
+    trivial: "a clinically trivial difference",
+    inconclusive_benefit_possible: "an inconclusive result, with clinically meaningful benefit not excluded",
+    inconclusive_harm_possible: "an inconclusive result, with clinically meaningful harm not excluded",
+    inconclusive_both_possible: "an inconclusive result, with neither meaningful benefit nor meaningful harm excluded",
+  };
+  const POSITION = {
+    meaningful_benefit: "entirely beyond the MCID in the direction of benefit",
+    meaningful_harm: "entirely beyond the MCID in the direction of harm",
+    trivial: "entirely within the ±MCID margin",
+    inconclusive_benefit_possible: "across the benefit MCID",
+    inconclusive_harm_possible: "across the harm MCID",
+    inconclusive_both_possible: "across both the benefit and harm MCIDs",
+  };
+  const CORE_LABELS = {
+    meaningful_benefit: "clinically meaningful (benefit)",
+    meaningful_harm: "clinically meaningful (harm)",
+    trivial: "clinically trivial",
+    inconclusive_benefit_possible: "inconclusive (meaningful benefit not excluded)",
+    inconclusive_harm_possible: "inconclusive (meaningful harm not excluded)",
+    inconclusive_both_possible: "inconclusive (meaningful benefit and harm not excluded)",
+  };
+
+  // ---- Python-compatible number formatting ----
+  function pyFixed(x, n) {                     // f"{x:.nf}": exact-value rounding, half to even on true ties
+    const s = x.toFixed(n);                    // exact for non-ties; JS rounds true ties away from zero
+    const e = Math.abs(x).toPrecision(100);
+    if (e.includes("e")) return s;
+    const [ip, fp = ""] = e.split(".");
+    const rest = fp.slice(n);
+    if (!/^50*$/.test(rest)) return s;
+    const kept = ip + fp.slice(0, n);
+    if (Number(kept.at(-1)) % 2 === 1) return s;          // odd: round up, as toFixed did
+    const t = (n ? ip + "." + fp.slice(0, n) : ip);        // even: truncate
+    return (x < 0 ? "-" : "") + t;
+  }
+  const pyRound = (x, n) => Number(pyFixed(x, n));
+  function pyRoundInt(x) { const fl = Math.floor(x); if (x - fl === 0.5) return fl % 2 === 0 ? fl : fl + 1; return Math.round(x); }
+  function expFix(s) {                         // '1.2e-6' -> '1.2e-06'
+    return s.replace(/e([+-])(\d+)$/, (_, sg, d) => "e" + sg + d.padStart(2, "0"));
+  }
+  const fmt1e = x => expFix(x.toExponential(1));
+  function pyG(x) {                            // f"{x:g}"
+    if (x === 0) return "0";
+    const exp = parseInt(x.toExponential(5).split("e")[1], 10);
+    if (exp < -4 || exp >= 6) {
+      let [m, e] = x.toExponential(5).split("e");
+      m = m.includes(".") ? m.replace(/0+$/, "").replace(/\.$/, "") : m;
+      return expFix(m + "e" + e);
+    }
+    let s = x.toFixed(Math.max(0, 5 - exp));
+    if (s.includes(".")) s = s.replace(/0+$/, "").replace(/\.$/, "");
+    return s;
+  }
+  const comma = n => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+  const isclose = (a, b) => Math.abs(a - b) <= 1e-12;
+
+  function fmt(x, nd = 1) {
+    let t;
+    for (let extra = 0; extra < 3; extra++) {
+      t = pyFixed(x, nd + extra);
+      if (x === 0 || parseFloat(t) !== 0) break;
+    }
+    if (x !== 0 && parseFloat(t) === 0) return fmt1e(x);
+    return parseFloat(t) === 0 && x === 0 ? "0" : t;
+  }
+  function decimalsOf(x, cap = 6) {
+    for (let k = 0; k <= cap; k++) if (isclose(pyRound(x, k), x)) return k;
+    return cap;
+  }
+  function ciDecimals(lo, hi, m, nd) {
+    const side = (a, b) => (isclose(a, b) ? 0 : a > b ? 1 : -1);
+    const start = Math.max(nd, decimalsOf(m));
+    for (let k = start; k < start + 7; k++) {
+      let ok = true;
+      for (const v of [lo, hi]) for (const mm of [m, -m]) if (side(pyRound(v, k), mm) !== side(v, mm)) ok = false;
+      if (ok) return k;
+    }
+    return start + 6;
+  }
+  function fmtLimit(v, m, k) {
+    const t = fmt(v, k);
+    for (const mm of [m, -m]) {
+      if (isclose(parseFloat(t), pyRound(mm, k)) && !isclose(v, mm)) return `${v < mm ? "just below" : "just above"} ${t}`;
+    }
+    return t;
+  }
+
+  // ---- Decision rule ----
+  function classify(L, U, M) {
+    if (!(L <= U)) throw new Error("CI lower limit must not exceed upper limit");
+    if (!(M > 0)) throw new Error("MCID must be positive");
+    const benefit = L >= M, harm = U <= -M, trivial = -M < L && U < M;
+    const other = !benefit && !harm && !trivial, bp = U >= M, hp = L <= -M;
+    if (benefit) return "meaningful_benefit";
+    if (harm) return "meaningful_harm";
+    if (trivial) return "trivial";
+    if (other && bp && !hp) return "inconclusive_benefit_possible";
+    if (other && hp && !bp) return "inconclusive_harm_possible";
+    return "inconclusive_both_possible";
+  }
+  function tippingPoints(lo, hi) {
+    const ben = lo > 0 ? lo : null, harm = hi < 0 ? -hi : null, triv = Math.max(-lo, hi);
+    const inv = m => (m && m > 0 ? 100 / m : null);
+    return { meaningful_benefit_max_mcid: ben, meaningful_benefit_min_nnt: inv(ben),
+             meaningful_harm_max_mcid: harm, meaningful_harm_min_nnh: inv(harm),
+             trivial_above_mcid: triv, trivial_below_nnt: inv(triv) };
+  }
+  function tippingText(tp, k) {
+    k = Math.max(k, 2);
+    const mDown = x => { const f = Math.floor(x * 10 ** k) / 10 ** k; return f > 0 ? fmt(f, k) : fmt1e(x); };
+    const mUp = x => fmt(Math.ceil(x * 10 ** k) / 10 ** k, k);
+    const nUp = x => comma(Math.ceil(x));
+    const nBelow = x => (isFinite(x) && x <= 1e7 ? comma(Math.ceil(x)) : "10,000,000");
+    if (tp.trivial_above_mcid <= 0) return "";
+    const t = tp.trivial_above_mcid;
+    let head = "";
+    for (const [key, word] of [["meaningful_benefit_max_mcid", "benefit"], ["meaningful_harm_max_mcid", "harm"]]) {
+      if (head || tp[key] === null) continue;
+      const b = tp[key], ok = 100 / b <= 1e7;
+      head = `a clinically meaningful ${word} for any MCID up to ${mDown(b)} percentage points ` +
+             `(threshold NNT ${ok ? nUp(100 / b) : "above 10,000,000"}${ok ? " or more" : ""}), `;
+    }
+    const mid = head ? "inconclusive in between" : "inconclusive for any smaller MCID";
+    return `Tipping points: the result would be ${head}clinically trivial for any MCID above ${mUp(t)} ` +
+           `percentage points (threshold NNT below ${nBelow(100 / t)}), and ${mid}.`;
+  }
+  function thresholdSentence(bL, bU, cat) {
+    let x;
+    if (bL > 0) x = bL > 1e-5 ? 100 / bL : Infinity;
+    else if (bU < 0) x = -bU > 1e-5 ? 100 / -bU : Infinity;
+    else return "It could not be clinically meaningful at any threshold, because the 95% CI includes no difference.";
+    if (!isFinite(x) || x > 1e7) return "It would be clinically meaningful only for a threshold NNT above 10,000,000.";
+    const n = comma(Math.ceil(x));
+    if (cat === "meaningful_benefit" || cat === "meaningful_harm") return `It would remain clinically meaningful for any threshold NNT of ${n} or more.`;
+    return `It would be clinically meaningful only for a threshold NNT of ${n} or more.`;
+  }
+
+  // ---- Statistics ----
+  function wilson(x, n, z = Z95) {
+    const p = x / n, den = 1 + z * z / n, c = (p + z * z / (2 * n)) / den;
+    const h = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den;
+    return [Math.max(0, c - h), Math.min(1, c + h)];
+  }
+  function newcombe(x1, n1, x2, n2) {
+    const p1 = x1 / n1, p2 = x2 / n2, [l1, u1] = wilson(x1, n1), [l2, u2] = wilson(x2, n2), d = p1 - p2;
+    return [d, Math.max(-1, d - Math.sqrt((p1 - l1) ** 2 + (u2 - p2) ** 2)), Math.min(1, d + Math.sqrt((u1 - p1) ** 2 + (p2 - l2) ** 2))];
+  }
+  function ratioMeasure(x1, n1, x2, n2, kind = "RR") {
+    let a = x1, b = n1 - x1, c = x2, d = n2 - x2;
+    if ([a, b, c, d].includes(0)) { a += 0.5; b += 0.5; c += 0.5; d += 0.5; }
+    let est, se;
+    if (kind === "RR") { est = (a / (a + b)) / (c / (c + d)); se = Math.sqrt(1 / a - 1 / (a + b) + 1 / c - 1 / (c + d)); }
+    else { est = (a * d) / (b * c); se = Math.sqrt(1 / a + 1 / b + 1 / c + 1 / d); }
+    return [est, Math.exp(Math.log(est) - Z95 * se), Math.exp(Math.log(est) + Z95 * se)];
+  }
+  const nnt = x => (Math.abs(x) < 1e-9 ? "∞" : comma(Math.ceil(1 / Math.abs(x) - 1e-12)));
+  function nntText(d, L, U) {
+    const head = d < 0 ? "number needed to harm" : "number needed to treat";
+    const point = d === 0 ? "∞" : nnt(d);
+    let ci;
+    if (L > 0) ci = `${nnt(U)} to ${nnt(L)}`;
+    else if (U < 0) ci = `${nnt(L)} to ${nnt(U)}`;
+    else ci = `${U > 0 ? "NNTB " + nnt(U) : "NNTB ∞"} to ∞ to ${L < 0 ? "NNTH " + nnt(L) : "NNTH ∞"}`;
+    return `${head} ${point} (95% CI ${ci})`;
+  }
+  function eValue(lo, hi, target = 1) {
+    if (lo <= target && target <= hi) return 1;
+    let r = (lo > target ? lo : hi) / target;
+    r = r >= 1 ? r : 1 / r;
+    return r + Math.sqrt(r * (r - 1));
+  }
+  const nntKey = t => (t === "∞" ? Infinity : parseFloat(t.replace(/,/g, "")));
+  function effectText(rd, rlo, rhi, bd, bL, bU, design, unit1) {
+    if (rd === 0 || (rlo <= 0 && 0 <= rhi)) return design === "trial" ? nntText(bd, bL, bU) : "association equivalent to " + nntText(bd, bL, bU);
+    const n = nnt(rd), [a, b] = [nnt(rlo), nnt(rhi)].sort((p, q) => nntKey(p) - nntKey(q));
+    return `1 ${rd > 0 ? "additional" : "fewer"} ${unit1} per ${n} patients (95% CI ${a} to ${b})`;
+  }
+
+  function resolveMcid(mcid_pp, mcid_nnt) {
+    if (mcid_nnt == null) { if (mcid_pp == null) throw new Error("Enter an MCID or a threshold NNT."); return mcid_pp; }
+    if (!(isFinite(mcid_nnt) && mcid_nnt >= 1)) throw new Error("The threshold NNT must be a number of 1 or more.");
+    return 100 / mcid_nnt;
+  }
+
+  function compose(o) {
+    const { outcome, intervention, comparator, p_i, p_c, d_pp, lo_pp, hi_pp, adjusted, estimation_method,
+      ratio_txt, rr_ci, mcid_pp, mcid_source, mcid_status, benefit, design, native_unit, annual_volume,
+      breakeven, harm_pp, harm_weight, harm_label, mcid_nnt, estimate_type } = o;
+    const sign = benefit === "decrease" ? -1 : 1;
+    const bd = sign * d_pp, [bL, bU] = [sign * lo_pp, sign * hi_pp].sort((a, b) => a - b);
+    const cat = classify(bL, bU, mcid_pp), sig = !(lo_pp <= 0 && 0 <= hi_pp), nd = o.decimals ?? 1;
+    const k = ciDecimals(lo_pp, hi_pp, mcid_pp, nd);
+    const loT = fmtLimit(lo_pp, mcid_pp, k), hiT = fmtLimit(hi_pp, mcid_pp, k);
+    const rates = p_i != null && p_c != null
+      ? `${intervention} ${fmt(100 * p_i, nd)}% vs ${comparator} ${fmt(100 * p_c, nd)}%` : `${intervention} vs ${comparator}`;
+    let lab;
+    if (adjusted) { const base = estimate_type ? `${estimate_type} absolute risk difference` : "absolute risk difference"; lab = estimation_method ? `${base} (${estimation_method})` : base; }
+    else lab = "unadjusted absolute risk difference";
+    const ard = `${lab} ${fmt(d_pp, k)} percentage points (95% CI ${loT} to ${hiT})`;
+    const unit = mcid_pp === 1 ? "percentage point" : "percentage points";
+    const article = mcid_status === "illustrative" ? "an" : "a";
+    const paren = [mcid_nnt != null ? `threshold NNT ${pyG(mcid_nnt)}` : "", mcid_source].filter(Boolean).join("; ");
+    const mcidCore = `${article} ${mcid_status} MCID of ±${pyG(mcid_pp)} ${unit}` + (paren ? ` (${paren})` : "");
+    const better = `${benefit === "decrease" ? "lower" : "higher"} ${outcome[0].toLowerCase() + outcome.slice(1)} is better`;
+    const baseSig = sig ? "statistically significant (95% CI excludes 0)" : "not statistically significant (95% CI includes 0)";
+    const alt = { 0.5: classify(bL, bU, mcid_pp * 0.5), 2: classify(bL, bU, mcid_pp * 2) };
+    const stable = alt[0.5] === cat && alt[2] === cat;
+
+    const core = [`${outcome}: ${rates}; ${ard}` + (ratio_txt ? `; ${ratio_txt}` : "") + "."];
+    core.push(`With ${mcidCore}, the difference was ${baseSig} and ${CORE_LABELS[cat]}.`);
+    core.push(thresholdSentence(bL, bU, cat));
+    let below = null, beStatus = null;
+    if (breakeven != null) {
+      below = mcid_pp < breakeven && !(Math.abs(mcid_pp - breakeven) <= 1e-9 * Math.max(Math.abs(mcid_pp), Math.abs(breakeven)));
+      beStatus = breakeven > 100 ? "infeasible" : bL >= breakeven ? "exceeds" : bU < breakeven ? "below" : "includes";
+      if (beStatus === "infeasible") core.push(`The break-even benefit threshold (${pyG(breakeven)} percentage points) exceeded the maximum possible absolute risk reduction.`);
+      else if (below) core.push(`The MCID was below the break-even benefit threshold of ${pyG(breakeven)} percentage ${breakeven === 1 ? "point" : "points"}.`);
+    }
+    const coreSentence = core.join(" ");
+
+    const unit1 = native_unit.endsWith("s") ? native_unit.slice(0, -1) : native_unit;
+    const parts = [`${outcome}: ${rates}.`, ard[0].toUpperCase() + ard.slice(1) + ";",
+      effectText(d_pp / 100, lo_pp / 100, hi_pp / 100, bd / 100, bL / 100, bU / 100, design, unit1) + (ratio_txt ? ";" : ".")];
+    if (ratio_txt) parts.push(ratio_txt + ".");
+    const nntTxt = mcid_nnt != null ? `, derived from a threshold number needed to treat of ${pyG(mcid_nnt)} (100/${pyG(mcid_nnt)})` : "";
+    parts.push(`MCID: ±${pyG(mcid_pp)} ${unit}, ${mcid_status}${nntTxt}` + (mcid_source ? ` (${mcid_source})` : "") + `; ${better}.`);
+    if (breakeven != null) {
+      const hl = harm_label ? `${harm_label} ` : "";
+      parts.push(`Weighted break-even benefit threshold (supplementary): ${pyG(breakeven)} percentage ${breakeven === 1 ? "point" : "points"} ` +
+        `(incremental ${hl}risk of ${pyG(harm_pp)} ${harm_pp === 1 ? "point" : "points"} vs the comparator × assumed harm weight ${pyG(harm_weight)}), ` +
+        "the minimum benefit needed to offset the specified harm under that weighting; it is a reference for MCID selection, not a validated MCID, and reaching it does not establish net benefit.");
+      parts.push({
+        infeasible: "The break-even benefit exceeds the maximum possible absolute risk reduction (100 percentage points), so no benefit in this outcome can offset the specified harm.",
+        exceeds: "The entire 95% CI of the benefit lies at or above the break-even threshold.",
+        includes: "The 95% CI of the benefit includes the break-even threshold, so whether the benefit offsets the specified harm is uncertain.",
+        below: bU < 0 ? "The 95% CI excludes any benefit in this outcome, so nothing offsets the specified harm."
+          : "The entire 95% CI of the benefit lies below the break-even threshold, so the benefit does not offset the specified harm.",
+      }[beStatus]);
+      if (below && beStatus !== "infeasible") parts.push("The MCID is below the break-even threshold, so a result classified as a meaningful benefit may not offset the added harm.");
+    }
+    parts.push(`The 95% CI falls ${POSITION[cat]}, indicating ${LABELS[cat]}; the difference is ${baseSig}.`);
+    if (stable) parts.push("The classification is unchanged at half or double the MCID.");
+    else parts.push("At " + [[0.5, "half"], [2, "double"]].filter(([f]) => alt[f] !== cat).map(([f, w]) => `${w} the MCID it becomes ${LABELS[alt[f]]}`).join("; at ") + ".");
+    const tp = tippingPoints(bL, bU), tt = tippingText(tp, k);
+    if (tt) parts.push(tt);
+    if (rr_ci) parts.push(`E-value ${pyFixed(eValue(rr_ci[0], rr_ci[1]), 2)}: the minimum risk ratio an unmeasured confounder would need with both exposure and outcome to move the CI to no effect.`);
+    const per1k = x => { const v = pyRoundInt(x * 10); return v === 0 ? "0" : `${Math.abs(v)} ${v < 0 ? "fewer" : "more"}`; };
+    let eq = `Equivalent to ${per1k(d_pp)} ${Math.abs(pyRoundInt(d_pp * 10)) === 1 ? unit1 : native_unit} per 1,000 patients (95% CI ${per1k(lo_pp)} to ${per1k(hi_pp)})`;
+    if (annual_volume) {
+      const yr = pyRoundInt(d_pp / 100 * annual_volume);
+      eq += yr ? `, or about ${Math.abs(yr)} ${yr < 0 ? "fewer" : "more"} ${Math.abs(yr) === 1 ? unit1 : native_unit} per year at an annual volume of ${comma(annual_volume)} if the observed difference applied`
+        : `, or fewer than 1 per year at an annual volume of ${comma(annual_volume)}`;
+    }
+    parts.push(eq + ".");
+    if (mcid_status !== "prespecified") parts.push(`The MCID was ${mcid_status}, not prespecified.`);
+    if (design === "observational") parts.push("These are associations, not necessarily causal effects; this finding is hypothesis-generating.");
+
+    return { sentence: parts.join(" "), core: coreSentence, category: cat, significant: sig, k,
+             ard: [d_pp, lo_pp, hi_pp], oriented: [bd, bL, bU], mcid: mcid_pp, tipping: tp,
+             breakeven, beStatus, below, alt };
+  }
+
+  function common(o) {
+    const mcid_pp = resolveMcid(o.mcid_pp, o.mcid_nnt);
+    if (!(isFinite(mcid_pp) && mcid_pp > 0)) throw new Error("The MCID must be a positive number of percentage points.");
+    let breakeven = null;
+    if (o.harm_pp != null) {
+      if (!(isFinite(o.harm_pp) && o.harm_pp > 0 && o.harm_pp <= 100)) throw new Error("The added harm must be between 0 and 100 percentage points.");
+      if (!(isFinite(o.harm_weight) && o.harm_weight > 0)) throw new Error("The harm weight must be a positive number.");
+      breakeven = o.harm_weight * o.harm_pp;
+    }
+    if (o.decimals != null && !(Number.isInteger(o.decimals) && o.decimals >= 0 && o.decimals <= 4)) throw new Error("Decimals must be 0 to 4.");
+    return { mcid_pp, breakeven };
+  }
+
+  function report(o) {
+    const { x_int, n_int, x_cmp, n_cmp } = o;
+    for (const v of [x_int, n_int, x_cmp, n_cmp]) if (!Number.isInteger(v)) throw new Error("Event counts and group sizes must be whole numbers.");
+    if (n_int <= 0 || n_cmp <= 0) throw new Error("Group sizes must be positive.");
+    if (!(0 <= x_int && x_int <= n_int && 0 <= x_cmp && x_cmp <= n_cmp)) throw new Error("Events must lie between 0 and the group size.");
+    const { mcid_pp, breakeven } = common(o);
+    const [d, lo, hi] = newcombe(x_int, n_int, x_cmp, n_cmp);
+    const both0 = x_int === 0 && x_cmp === 0;
+    let ratio_txt;
+    if (both0) ratio_txt = "relative effect not estimable (no events in either group)";
+    else { const [e, rl, rh] = ratioMeasure(x_int, n_int, x_cmp, n_cmp, o.ratio || "RR"); ratio_txt = `${o.ratio || "RR"} ${pyFixed(e, 2)} (95% CI ${pyFixed(rl, 2)} to ${pyFixed(rh, 2)})`; }
+    const rr_ci = both0 ? null : ratioMeasure(x_int, n_int, x_cmp, n_cmp, "RR").slice(1);
+    return compose({ ...o, p_i: x_int / n_int, p_c: x_cmp / n_cmp, d_pp: 100 * d, lo_pp: 100 * lo, hi_pp: 100 * hi,
+      adjusted: false, estimation_method: null, ratio_txt, rr_ci, mcid_pp, breakeven });
+  }
+
+  function reportAdjusted(o) {
+    const { ard_pp, ci_lower_pp, ci_upper_pp } = o;
+    if (![ard_pp, ci_lower_pp, ci_upper_pp].every(isFinite)) throw new Error("Enter the risk difference and both CI limits.");
+    if (!(-100 <= ci_lower_pp && ci_lower_pp <= ard_pp && ard_pp <= ci_upper_pp && ci_upper_pp <= 100))
+      throw new Error("Need lower CI ≤ risk difference ≤ upper CI, all between −100 and 100.");
+    for (const r of [o.rate_int_pct, o.rate_cmp_pct]) if (r != null && !(r >= 0 && r <= 100)) throw new Error("Event rates must lie between 0 and 100%.");
+    const { mcid_pp, breakeven } = common(o);
+    let rr_ci = null, ratio_txt = null;
+    if (o.ratio) {
+      const [name, e, rl, rh] = o.ratio;
+      if (!(0 < rl && rl <= e && e <= rh)) throw new Error("Ratio CI must satisfy 0 < lower ≤ estimate ≤ upper.");
+      ratio_txt = `adjusted ${name} ${pyFixed(e, 2)} (95% CI ${pyFixed(rl, 2)} to ${pyFixed(rh, 2)})`;
+      if (name.toUpperCase() === "RR") rr_ci = [rl, rh];
+    }
+    return compose({ ...o, p_i: o.rate_int_pct == null ? null : o.rate_int_pct / 100, p_c: o.rate_cmp_pct == null ? null : o.rate_cmp_pct / 100,
+      d_pp: ard_pp, lo_pp: ci_lower_pp, hi_pp: ci_upper_pp, adjusted: true, estimate_type: o.estimate_type ?? "adjusted",
+      ratio_txt, rr_ci, mcid_pp, breakeven });
+  }
+
+  return { report, reportAdjusted, classify, tippingPoints, pyG, fmt, LABELS, CORE_LABELS };
+})();
+if (typeof module !== "undefined") module.exports = ClinSig;
+
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const num = id => { const t = $(id).value.replace(/,/g, "").trim(); return t === "" ? undefined : Number(t); };
+const txt = id => $(id).value.trim();
+const CAT = {meaningful_benefit:"Clinically meaningful benefit", meaningful_harm:"Clinically meaningful harm", trivial:"Clinically trivial",
+  inconclusive_benefit_possible:"Inconclusive: benefit not excluded", inconclusive_harm_possible:"Inconclusive: harm not excluded",
+  inconclusive_both_possible:"Inconclusive: benefit and harm not excluded"};
+let last = null;
+
+const PRESETS = {
+  friday: {outcome:"30-day mortality", intervention:"Friday surgery", comparator:"Monday surgery", benefit:"decrease", design:"observational", unit:"deaths", dec:"2",
+    mode:"counts", x1:"5455", n1:"669184", x2:"4152", n2:"759969", ratio:"RR", tmode:"nnt", tval:"200", status:"illustrative", source:"", harm:"", hw:"1", hl:"", vol:""},
+  birthday: {outcome:"30-day mortality", intervention:"Surgery on the surgeon's birthday", comparator:"other days", benefit:"decrease", design:"observational", unit:"deaths", dec:"1",
+    mode:"counts", x1:"145", n1:"2064", x2:"54824", n2:"978812", ratio:"RR", tmode:"nnt", tval:"100", status:"illustrative", source:"", harm:"", hw:"1", hl:"", vol:""},
+  acst: {outcome:"5-year non-perioperative stroke", intervention:"Immediate carotid endarterectomy", comparator:"deferral", benefit:"decrease", design:"trial", unit:"strokes", dec:"1",
+    mode:"adjusted", ard:"-7.2", lo:"-9.4", hi:"-5.0", ri:"3.8", rc:"11.0", etype:"", emeth:"Kaplan-Meier 5-year risk", rname:"", rest:"", rlo:"", rhi:"",
+    tmode:"nnt", tval:"25", status:"illustrative", source:"", harm:"3.1", hw:"1", hl:"hypothetical perioperative stroke or death", vol:""},
+};
+
+function setMode() {
+  const adj = $("mode-adj").checked;
+  $("counts").classList.toggle("hide", adj); $("adj").classList.toggle("hide", !adj);
+  const nntMode = $("t-nnt").checked;
+  $("tlab").firstChild.textContent = nntMode ? "Threshold NNT" : "MCID, percentage points";
+}
+
+function inputs() {
+  const nntMode = $("t-nnt").checked, tv = num("tval");
+  const o = {outcome: txt("outcome") || "Outcome", intervention: txt("intervention") || "Intervention", comparator: txt("comparator") || "comparator",
+    benefit: $("benefit").value, design: $("design").value, native_unit: txt("unit") || "events",
+    mcid_status: $("status").value, decimals: Number($("dec").value), mcid_source: txt("source"),
+    mcid_nnt: nntMode ? tv : undefined, mcid_pp: nntMode ? undefined : tv,
+    annual_volume: num("vol") || undefined};
+  if (tv === undefined || !isFinite(tv)) throw new Error("Enter a clinical threshold.");
+  const h = num("harm");
+  if (h !== undefined) { o.harm_pp = h; o.harm_weight = num("hw") ?? 1; o.harm_label = txt("hl"); }
+  if ($("mode-adj").checked) {
+    Object.assign(o, {ard_pp: num("ard"), ci_lower_pp: num("lo"), ci_upper_pp: num("hi"), rate_int_pct: num("ri"), rate_cmp_pct: num("rc"),
+      estimate_type: txt("etype"), estimation_method: txt("emeth") || null});
+    if ((o.rate_int_pct === undefined) !== (o.rate_cmp_pct === undefined)) { o.rate_int_pct = o.rate_cmp_pct = undefined; }
+    if ($("rname").value) {
+      const r = [num("rest"), num("rlo"), num("rhi")];
+      if (r.some(v => v === undefined)) throw new Error("Enter the ratio estimate and both CI limits, or set Ratio to None.");
+      o.ratio = [$("rname").value, ...r];
+    }
+    return [true, o];
+  }
+  Object.assign(o, {x_int: num("x1"), n_int: num("n1"), x_cmp: num("x2"), n_cmp: num("n2"), ratio: $("ratio").value});
+  return [false, o];
+}
+
+function tconv() {
+  const v = num("tval");
+  if (v === undefined || !(v > 0)) { $("tconv").textContent = ""; return; }
+  $("tconv").textContent = $("t-nnt").checked
+    ? `Equals an MCID of ±${ClinSig.pyG(100 / v)} percentage points.`
+    : `Equals a threshold NNT of ${ClinSig.pyG(100 / v)}: treating that many patients to prevent 1 event.`;
+}
+
+const NS = "http://www.w3.org/2000/svg";
+function el(svg, tag, a, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in a) e.setAttribute(k, a[k]);
+  if (text !== undefined) e.textContent = text;
+  svg.appendChild(e); return e;
+}
+const short = x => { const a = Math.abs(x); return a >= 10 ? x.toFixed(0) : a >= 1 ? x.toFixed(1) : a >= 0.1 ? x.toFixed(2) : x.toPrecision(2); };
+
+function drawCI() {
+  const svg = $("ci"); svg.innerHTML = ""; if (!last) return;
+  const W = svg.clientWidth || 600, H = 150, [d, L, U] = last.oriented, M = last.mcid;
+  const lo = Math.min(L, -1.7 * M), hi = Math.max(U, 1.7 * M), span = hi - lo;
+  const a = lo - span * 0.06, b = hi + span * 0.06, X = v => 14 + (v - a) / (b - a) * (W - 28);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const lab = (x, y, t, anchor, extra = {}) => el(svg, "text", {x, y, "text-anchor": anchor, "font-size": 13, fill: "var(--mute)", ...extra}, t);
+  el(svg, "rect", {x: X(-M), y: 22, width: X(M) - X(-M), height: 84, fill: "var(--panel)"});
+  for (const m of [-M, M]) el(svg, "line", {x1: X(m), x2: X(m), y1: 22, y2: 106, stroke: "var(--ink)", "stroke-dasharray": "4 4"});
+  el(svg, "line", {x1: X(0), x2: X(0), y1: 22, y2: 106, stroke: "var(--mute)"});
+  lab(X(-M), 16, `−${short(M)}`, "middle"); lab(X(M), 16, `+${short(M)}`, "middle"); lab(X(0), 122, "0", "middle");
+  const out = X(-M) - 14;
+  if (out > 62) { lab(X(-M) - 8, 88, "Meaningful", "end"); lab(X(-M) - 8, 103, "harm", "end"); }
+  if (out > 62) { lab(X(M) + 8, 88, "Meaningful", "start"); lab(X(M) + 8, 103, "benefit", "start"); }
+  const y = 52;
+  el(svg, "line", {x1: X(L), x2: X(U), y1: y, y2: y, stroke: "var(--red)", "stroke-width": 8, "stroke-linecap": "round"});
+  el(svg, "circle", {cx: X(d), cy: y, r: 6, fill: "var(--bg)", stroke: "var(--red)", "stroke-width": 3});
+  const near = X(U) - X(L) < 70;
+  lab(near ? X(L) - 6 : X(L), y - 14, short(L), near ? "end" : "middle", {fill: "var(--ink)"});
+  lab(near ? X(U) + 6 : X(U), y - 14, short(U), near ? "start" : "middle", {fill: "var(--ink)"});
+  lab(W / 2, H - 6, "Risk difference, percentage points (right = better)", "middle", {"font-size": 12});
+}
+
+function drawTip() {
+  const svg = $("tip"); svg.innerHTML = ""; if (!last) return;
+  const W = svg.clientWidth || 600, H = 96, t = last.tipping, M = last.mcid;
+  const mt = t.meaningful_benefit_max_mcid ?? t.meaningful_harm_max_mcid, tr = t.trivial_above_mcid;
+  const pts = [M, tr, mt].filter(v => v && v > 0);
+  let a = Math.min(...pts) / 3, b = Math.max(...pts) * 3;
+  a = Math.max(a, 1e-3); b = Math.min(Math.max(b, a * 10), 1e3);
+  const la = Math.log(a), lb = Math.log(b), X = m => 14 + (Math.log(Math.min(Math.max(m, a), b)) - la) / (lb - la) * (W - 28);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const y = 36, h = 24, seg = (m1, m2, fill) => { if (m2 > m1) el(svg, "rect", {x: X(m1), y, width: Math.max(0, X(m2) - X(m1)), height: h, fill}); };
+  const mEnd = mt ? Math.min(mt, b) : a;
+  seg(a, mEnd, "var(--ink)");
+  seg(Math.max(a, mEnd), Math.min(tr > 0 ? tr : b, b), "var(--mute)");
+  if (tr > 0) seg(Math.max(tr, a), b, "var(--panel)");
+  el(svg, "rect", {x: 14, y, width: W - 28, height: h, fill: "none", stroke: "var(--line)"});
+  const ticks = [1e5, 5e4, 2e4, 1e4, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1].filter(n => 100 / n >= a && 100 / n <= b);
+  for (const n of ticks) {
+    el(svg, "line", {x1: X(100 / n), x2: X(100 / n), y1: y + h, y2: y + h + 5, stroke: "var(--mute)"});
+    el(svg, "text", {x: X(100 / n), y: y + h + 19, "text-anchor": "middle", "font-size": 12, fill: "var(--mute)"}, n.toLocaleString("en-US"));
+  }
+  el(svg, "text", {x: W / 2, y: H - 2, "text-anchor": "middle", "font-size": 12, fill: "var(--mute)"}, "Threshold NNT");
+  const fmtN = m => Math.ceil(100 / m).toLocaleString("en-US");
+  if (mt && mt > a && mt < b) el(svg, "text", {x: X(mt), y: y - 5, "text-anchor": "end", "font-size": 12, fill: "var(--ink)"}, fmtN(mt));
+  if (tr > a && tr < b) el(svg, "text", {x: X(tr), y: y - 5, "text-anchor": "start", "font-size": 12, fill: "var(--ink)"}, fmtN(tr));
+  el(svg, "path", {d: `M${X(M) - 7} ${y - 12} L${X(M) + 7} ${y - 12} L${X(M)} ${y - 2} Z`, fill: "var(--red)"});
+  const keys = [["Meaningful", "var(--ink)"], ["Inconclusive", "var(--mute)"], ["Trivial", "var(--panel)"]];
+  let kx = 14;
+  for (const [k, c] of keys) {
+    el(svg, "rect", {x: kx, y: 4, width: 11, height: 11, fill: c, stroke: "var(--line)"});
+    el(svg, "text", {x: kx + 16, y: 14, "font-size": 12, fill: "var(--mute)"}, k);
+    kx += 16 + k.length * 7 + 18;
+  }
+}
+
+function run() {
+  setMode(); tconv();
+  try {
+    const [adj, o] = inputs();
+    last = adj ? ClinSig.reportAdjusted(o) : ClinSig.report(o);
+    $("err").classList.add("hide");
+    $("cat").textContent = CAT[last.category];
+    $("sig").textContent = last.significant ? "Statistically significant (95% CI excludes 0)" : "Not statistically significant (95% CI includes 0)";
+    const m = last.core.match(/It (would|could)[^.]*\./); $("nnt").textContent = m ? m[0] : "";
+    $("core").textContent = last.core; $("ext").textContent = last.sentence;
+    $("verdict").style.opacity = 1;
+  } catch (e) {
+    $("err").textContent = e.message; $("err").classList.remove("hide");
+    $("verdict").style.opacity = 0.35;
+  }
+  drawCI(); drawTip();
+}
+
+function load(p) {
+  const v = PRESETS[p];
+  for (const k in v) {
+    if (k === "mode") { $(v.mode === "adjusted" ? "mode-adj" : "mode-counts").checked = true; continue; }
+    if (k === "tmode") { $(v.tmode === "nnt" ? "t-nnt" : "t-pp").checked = true; continue; }
+    if ($(k)) $(k).value = v[k];
+  }
+  $("more").open = !!v.harm;
+  run();
+}
+
+document.querySelectorAll(".presets button").forEach(b => b.addEventListener("click", () => load(b.dataset.p)));
+$("f").addEventListener("input", run);
+$("f").addEventListener("change", run);
+$("f").addEventListener("submit", e => e.preventDefault());
+document.querySelectorAll(".copy").forEach(b => b.addEventListener("click", async () => {
+  const t = $(b.dataset.c).textContent;
+  try { await navigator.clipboard.writeText(t); b.textContent = "Copied"; }
+  catch { const r = document.createRange(); r.selectNodeContents($(b.dataset.c)); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = "Selected"; }
+  setTimeout(() => (b.textContent = "Copy"), 1600);
+}));
+const ro = new ResizeObserver(() => { drawCI(); drawTip(); });
+ro.observe($("ci"));
+run();
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

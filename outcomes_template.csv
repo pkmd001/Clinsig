@@ -1,9 +1,9 @@
-family,outcome,intervention,comparator,x_int,n_int,x_cmp,n_cmp,mcid_pp,mcid_source,benefit,ratio,p_value,hr,hr_lo,hr_hi,native_unit,annual_volume,spec_stable,spec_total,nc_name,nc_ard,nc_lo,nc_hi,replication,mcid_status,harm_pp,harm_weight,harm_label
-Primary,30-day mortality,Laparoscopic colectomy,Open colectomy,412,18250,689,17940,1.0,expert consensus,decrease,OR,,,,,deaths,250,46.0,48.0,hip fracture,0.1,-0.2,0.4,to be tested in TriNetX 2020-2024,,,,
-Primary,Textbook outcome,Laparoscopic colectomy,Open colectomy,11680,18250,10406,17940,5.0,Delphi panel,increase,RR,,,,,textbook outcomes,250,,,,,,,,,,,
-Secondary,Surgical site infection,Laparoscopic colectomy,Open colectomy,1095,18250,1650,17940,2.0,expert consensus,decrease,RR,,,,,infections,250,,,,,,,,,,,
-Secondary,Anastomotic leak,Laparoscopic colectomy,Open colectomy,548,18250,592,17940,1.0,expert consensus,decrease,RR,,,,,leaks,250,,,,,,,,,,,
-Secondary,30-day readmission,Laparoscopic colectomy,Open colectomy,1916,18250,2045,17940,2.0,expert consensus,decrease,RR,,,,,readmissions,250,,,,,,,,,,,
-Secondary,Venous thromboembolism,Laparoscopic colectomy,Open colectomy,256,18250,323,17940,1.0,expert consensus,decrease,RR,,,,,VTEs,250,,,,,,,,,,,
-Secondary,Pneumonia,Laparoscopic colectomy,Open colectomy,292,18250,538,17940,1.0,expert consensus,decrease,RR,,,,,pneumonias,250,,,,,,,,,,,
-Secondary,1-year mortality,Laparoscopic colectomy,Open colectomy,1460,18250,1794,17940,2.0,expert consensus,decrease,RR,0.004,0.84,0.78,0.9,deaths,250,,,,,,,,,,,
+family,outcome,intervention,comparator,x_int,n_int,x_cmp,n_cmp,mcid_pp,mcid_nnt,mcid_source,benefit,ratio,p_value,hr,hr_lo,hr_hi,native_unit,annual_volume,spec_stable,spec_total,nc_name,nc_ard,nc_lo,nc_hi,replication,mcid_status,harm_pp,harm_weight,harm_label
+Primary,30-day mortality,Laparoscopic colectomy,Open colectomy,412,18250,689,17940,1.0,,expert consensus,decrease,OR,,,,,deaths,250,46.0,48.0,hip fracture,0.1,-0.2,0.4,to be tested in TriNetX 2020-2024,,,,
+Primary,Textbook outcome,Laparoscopic colectomy,Open colectomy,11680,18250,10406,17940,5.0,,Delphi panel,increase,RR,,,,,textbook outcomes,250,,,,,,,,,,,
+Secondary,Surgical site infection,Laparoscopic colectomy,Open colectomy,1095,18250,1650,17940,2.0,,expert consensus,decrease,RR,,,,,infections,250,,,,,,,,,,,
+Secondary,Anastomotic leak,Laparoscopic colectomy,Open colectomy,548,18250,592,17940,1.0,,expert consensus,decrease,RR,,,,,leaks,250,,,,,,,,,,,
+Secondary,30-day readmission,Laparoscopic colectomy,Open colectomy,1916,18250,2045,17940,2.0,,expert consensus,decrease,RR,,,,,readmissions,250,,,,,,,,,,,
+Secondary,Venous thromboembolism,Laparoscopic colectomy,Open colectomy,256,18250,323,17940,1.0,,expert consensus,decrease,RR,,,,,VTEs,250,,,,,,,,,,,
+Secondary,Pneumonia,Laparoscopic colectomy,Open colectomy,292,18250,538,17940,1.0,,expert consensus,decrease,RR,,,,,pneumonias,250,,,,,,,,,,,
+Secondary,1-year mortality,Laparoscopic colectomy,Open colectomy,1460,18250,1794,17940,2.0,,expert consensus,decrease,RR,0.004,0.84,0.78,0.9,deaths,250,,,,,,,,,,,

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "clinsig"
-version = "1.2.0"
+version = "1.6.0"
 description = "Standardized reporting of clinical vs statistical significance for binary outcomes"
 readme = "README.md"
 license = {text = "MIT"}

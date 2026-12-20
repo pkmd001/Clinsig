@@ -5,7 +5,7 @@ of outcomes, with Benjamini–Hochberg adjustment across each outcome family.
 Input: a CSV (or DataFrame), one row per outcome.
 
 Required columns
-  outcome, intervention, comparator, mcid_pp, mcid_source, benefit
+  outcome, intervention, comparator, mcid_pp (or mcid_nnt), mcid_source, benefit
   (benefit = "decrease" | "increase"), and for each row EITHER
     x_int, n_int, x_cmp, n_cmp                 unadjusted 2 x 2 counts, OR
     adj_ard_pp, adj_ci_lower_pp, adj_ci_upper_pp
@@ -26,6 +26,7 @@ Optional columns (blank = omitted from the sentence)
   replication
   design            "observational" (default) or "trial"
   mcid_status       "prespecified" (default), "illustrative" or "post hoc"
+  mcid_nnt          optional threshold NNT; MCID = 100 / mcid_nnt (leave mcid_pp blank)
   harm_pp           optional incremental absolute risk of harm vs the comparator (pp);
                     reports the supplementary weighted break-even benefit threshold
                     (harm_weight x harm_pp). It never replaces mcid_pp.
@@ -51,7 +52,7 @@ import pandas as pd
 from clinsig import LABELS, Z95, _ci_decimals, _fmt, _fmt_limit, bh_adjust, fmt_q, report, report_adjusted, two_prop_p
 from scipy.stats import norm
 
-REQUIRED = ["outcome", "intervention", "comparator", "mcid_pp", "mcid_source", "benefit"]
+REQUIRED = ["outcome", "intervention", "comparator", "mcid_source", "benefit"]   # plus mcid_pp or mcid_nnt
 COUNTS = ["x_int", "n_int", "x_cmp", "n_cmp"]
 ADJ = ["adj_ard_pp", "adj_ci_lower_pp", "adj_ci_upper_pp"]
 
@@ -80,7 +81,7 @@ def _common(r):
         nc = (str(r["nc_name"]), float(r["nc_ard"]), float(r["nc_lo"]), float(r["nc_hi"]))
     return dict(
         outcome=str(r["outcome"]), intervention=str(r["intervention"]), comparator=str(r["comparator"]),
-        mcid_pp=float(r["mcid_pp"]), mcid_source=_get(r, "mcid_source", str) or "",
+        mcid_pp=_get(r, "mcid_pp", float), mcid_nnt=_get(r, "mcid_nnt", float), mcid_source=_get(r, "mcid_source", str) or "",
         benefit=str(r["benefit"]).strip().lower(),
         native_unit=_get(r, "native_unit", str) or "events",
         annual_volume=_get(r, "annual_volume", int),
@@ -98,6 +99,8 @@ def _common(r):
 
 def run_batch(df: pd.DataFrame) -> pd.DataFrame:
     missing = [c for c in REQUIRED if c not in df.columns]
+    if not ({"mcid_pp", "mcid_nnt"} & set(df.columns)):
+        missing.append("mcid_pp (or mcid_nnt)")
     if missing:
         raise ValueError(f"missing required columns: {missing}")
     df = df.copy().reset_index(drop=True)
@@ -143,7 +146,8 @@ def run_batch(df: pd.DataFrame) -> pd.DataFrame:
 
     # 3. sentences
     out = {k: [] for k in ("category", "statistically_significant", "ard_pp", "ard_lo_pp",
-                           "ard_hi_pp", "breakeven_pp", "breakeven_status", "mcid_below_breakeven",
+                           "ard_hi_pp", "mcid_used_pp", "tip_meaningful_max_mcid_pp", "tip_trivial_above_mcid_pp",
+                           "breakeven_pp", "breakeven_status", "mcid_below_breakeven",
                            "core_sentence", "sentence")}
     for _, r in df.iterrows():
         hr = _get(r, "hr", float)
@@ -162,6 +166,10 @@ def run_batch(df: pd.DataFrame) -> pd.DataFrame:
         out["category"].append(rep.category)
         out["statistically_significant"].append(rep.statistically_significant)
         out["ard_pp"].append(rep.ard_pp[0]); out["ard_lo_pp"].append(rep.ard_pp[1]); out["ard_hi_pp"].append(rep.ard_pp[2])
+        out["mcid_used_pp"].append(rep.mcid_pp)
+        tp = rep.tipping
+        out["tip_meaningful_max_mcid_pp"].append(tp["meaningful_benefit_max_mcid"] or tp["meaningful_harm_max_mcid"])
+        out["tip_trivial_above_mcid_pp"].append(tp["trivial_above_mcid"])
         out["breakeven_pp"].append(rep.breakeven_pp)
         out["breakeven_status"].append(rep.breakeven_status)
         out["mcid_below_breakeven"].append(rep.mcid_below_breakeven)
@@ -173,9 +181,9 @@ def run_batch(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _md_ci(r) -> str:
-    k = _ci_decimals(r.ard_lo_pp, r.ard_hi_pp, float(r.mcid_pp), 1)
-    return (f"{_fmt(r.ard_pp, k)} ({_fmt_limit(r.ard_lo_pp, float(r.mcid_pp), k)} to "
-            f"{_fmt_limit(r.ard_hi_pp, float(r.mcid_pp), k)})")
+    k = _ci_decimals(r.ard_lo_pp, r.ard_hi_pp, float(r.mcid_used_pp), 1)
+    return (f"{_fmt(r.ard_pp, k)} ({_fmt_limit(r.ard_lo_pp, float(r.mcid_used_pp), k)} to "
+            f"{_fmt_limit(r.ard_hi_pp, float(r.mcid_used_pp), k)})")
 
 
 def to_markdown(res: pd.DataFrame) -> str:

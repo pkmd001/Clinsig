@@ -8,7 +8,7 @@ from hypothesis import given, settings, assume
 from hypothesis import strategies as st
 
 from clinsig import e_value, report, report_adjusted, ratio_measure
-from clinsig_batch import run_batch
+from clinsig_batch import run_batch, to_markdown
 
 
 # ---------- E-value ----------
@@ -131,7 +131,9 @@ def test_observational_wording_is_associational():
     r = report("Death", "A", "B", 80, 1000, 50, 1000, 1.0, "t")
     assert "not necessarily causal" in r.sentence and "number needed" not in r.sentence
     t = report("Death", "A", "B", 80, 1000, 50, 1000, 1.0, "t", design="trial")
-    assert "number needed to harm" in t.sentence
+    assert "1 additional event per 34 patients" in t.sentence and "number needed to harm" not in t.sentence
+    z = report("Death", "A", "B", 52, 1000, 50, 1000, 1.0, "t", design="trial")   # CI crosses 0: Altman notation
+    assert "number needed" in z.sentence
 
 
 # ---------- second external review ----------
@@ -272,3 +274,147 @@ def test_displayed_limits_on_correct_side_of_mcid(lo, hi, m):
 def test_tiny_nonzero_ci_uses_scientific_notation():
     r = report_adjusted("X", "A", "B", 5e-13, 1e-13, 2e-12, 1.0)
     assert "1.0e-13" in r.core_sentence and "(95% CI 0 to" not in r.core_sentence
+
+
+# ---------- MCID from a threshold NNT ----------
+from clinsig import mcid_from_nnt
+
+
+def test_mcid_from_nnt_values_and_validation():
+    assert mcid_from_nnt(50) == 2.0 and mcid_from_nnt(200) == 0.5 and mcid_from_nnt(1) == 100.0
+    for bad in (0, 0.5, -10, float("inf"), float("nan"), True):
+        with pytest.raises(ValueError):
+            mcid_from_nnt(bad)
+
+
+def test_report_with_mcid_nnt():
+    r = report_adjusted("Death", "A", "B", -3, -4.5, -2.2, None, "surgeon survey", mcid_nnt=50)
+    assert r.mcid_pp == 2.0 and r.mcid_nnt == 50 and r.category == "meaningful_benefit"
+    assert "±2 percentage points (threshold NNT 50; surgeon survey)" in r.core_sentence
+    assert "threshold number needed to treat of 50 (100/50)" in r.sentence
+    c = report("Death", "Fri", "Mon", 5455, 669184, 4152, 759969, None, mcid_nnt=200, mcid_status="illustrative")
+    assert c.mcid_pp == 0.5 and c.category == "trivial"
+
+
+def test_mcid_nnt_conflict_and_missing():
+    with pytest.raises(ValueError, match="conflicts"):
+        report_adjusted("Death", "A", "B", -3, -4.5, -2.2, 1.0, mcid_nnt=50)
+    assert report_adjusted("Death", "A", "B", -3, -4.5, -2.2, 2.0, mcid_nnt=50).mcid_pp == 2.0
+    with pytest.raises(ValueError, match="mcid_pp or mcid_nnt"):
+        report_adjusted("Death", "A", "B", -3, -4.5, -2.2, None)
+
+
+def test_batch_mcid_nnt_column():
+    df = pd.DataFrame([dict(outcome="Death", intervention="A", comparator="B", adj_ard_pp=-3.0,
+                            adj_ci_lower_pp=-4.5, adj_ci_upper_pp=-2.2, mcid_nnt=50, mcid_source="",
+                            benefit="decrease")])
+    res = run_batch(df)
+    assert res.mcid_used_pp[0] == 2.0 and "threshold NNT 50" in res.core_sentence[0]
+    assert "2" in to_markdown(res)
+
+
+# ---------- tipping points ----------
+import math
+import re
+from hypothesis import given, settings, strategies as st
+from clinsig import tipping_points, classify
+
+
+def test_tipping_points_demonstrations():
+    k = report("30-day mortality", "Birthday", "other days", 145, 2064, 54824, 978812, 1.0, "")
+    tp = k.tipping
+    assert tp["meaningful_benefit_max_mcid"] is None
+    assert math.isclose(tp["meaningful_harm_max_mcid"], 0.3985, abs_tol=1e-3)
+    assert math.isclose(tp["trivial_above_mcid"], 2.609, abs_tol=1e-3)
+    assert "harm for any MCID up to 0.39 percentage points (threshold NNT 251 or more)" in k.sentence
+    assert "trivial for any MCID above 2.61 percentage points (threshold NNT below 39)" in k.sentence
+
+
+def test_tipping_ci_including_zero():
+    tp = tipping_points(-0.5, 1.2)
+    assert tp["meaningful_benefit_max_mcid"] is None and tp["meaningful_harm_max_mcid"] is None
+    assert tp["trivial_above_mcid"] == 1.2
+    r = report_adjusted("X", "A", "B", 0.35, -1.2, 0.5, 1.0, benefit="increase")   # benefit-oriented -1.2..0.5
+    assert "trivial for any MCID above 1.20" in r.sentence and "inconclusive for any smaller MCID" in r.sentence
+
+
+@settings(max_examples=400, deadline=None)
+@given(st.floats(-20, 20), st.floats(0, 20), st.floats(0.01, 25))
+def test_tipping_matches_classification(lo, width, m):
+    hi = lo + width
+    tp = tipping_points(lo, hi)
+    cat = classify(lo / 100, hi / 100, m / 100)
+    ben = tp["meaningful_benefit_max_mcid"] is not None and m <= tp["meaningful_benefit_max_mcid"]
+    harm = tp["meaningful_harm_max_mcid"] is not None and m <= tp["meaningful_harm_max_mcid"]
+    triv = m > tp["trivial_above_mcid"]
+    assert (cat == "meaningful_benefit") == ben
+    assert (cat == "meaningful_harm") == harm
+    assert (cat == "trivial") == triv
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.floats(0.05, 10), st.floats(0.01, 10))
+def test_displayed_tipping_values_are_conservative(lo, width):
+    hi = lo + width
+    r = report_adjusted("X", "A", "B", (lo + hi) / 2, lo, hi, 1.0, benefit="increase")
+    s = r.sentence
+    up = float(re.search(r"benefit for any MCID up to ([\d.]+)", s).group(1))
+    above = float(re.search(r"trivial for any MCID above ([\d.]+)", s).group(1))
+    nnt = int(re.search(r"threshold NNT ([\d,]+) or more", s).group(1).replace(",", ""))
+    assert classify(lo / 100, hi / 100, up / 100) == "meaningful_benefit"
+    assert classify(lo / 100, hi / 100, (100 / nnt) / 100) == "meaningful_benefit"
+    assert above >= hi - 1e-9 and classify(lo / 100, hi / 100, (above + 1e-6) / 100) == "trivial"
+
+
+def test_batch_tipping_columns():
+    df = pd.DataFrame([dict(outcome="Death", intervention="A", comparator="B", adj_ard_pp=-3.0,
+                            adj_ci_lower_pp=-4.5, adj_ci_upper_pp=-2.2, mcid_pp=2.0, mcid_source="",
+                            benefit="decrease")])
+    res = run_batch(df)
+    assert math.isclose(res.tip_meaningful_max_mcid_pp[0], 2.2) and math.isclose(res.tip_trivial_above_mcid_pp[0], 4.5)
+
+
+def test_estimate_type_label_for_trial_estimates():
+    r = report_adjusted("Stroke at 5 years", "CEA", "deferral", -5.4, -7.8, -3.0, 4.0,
+                        estimation_method="Kaplan-Meier 5-year risk", estimate_type="", design="trial")
+    assert "; absolute risk difference (Kaplan-Meier 5-year risk) -5.4" in r.core_sentence
+    assert "adjusted" not in r.core_sentence
+    d = report_adjusted("Death", "A", "B", -1, -2, -0.5, 1.0)
+    assert "adjusted absolute risk difference" in d.core_sentence
+
+
+def test_single_threshold_term_no_nnh():
+    for r in (report("Death", "A", "B", 145, 2064, 54824, 978812, 1.0, ""),
+              report_adjusted("Stroke", "CEA", "Med", -5.4, -7.8, -3.0, 4.0, design="trial", native_unit="strokes")):
+        assert "NNH" not in r.sentence and "number needed to harm" not in r.sentence
+    s = report_adjusted("Stroke", "CEA", "Med", -5.4, -7.8, -3.0, 4.0, design="trial", native_unit="strokes").sentence
+    assert "1 fewer stroke per 19 patients (95% CI 13 to 34)" in s
+
+
+# ---------- threshold NNT in the core statement (1.6.0) ----------
+def test_core_states_threshold_nnt():
+    f = report("30-day mortality", "Friday", "Monday", 5455, 669184, 4152, 759969, 0.5, "", decimals=2)
+    assert f.core_sentence.endswith("It would be clinically meaningful only for a threshold NNT of 414 or more.")
+    k = report("Death", "A", "B", 145, 2064, 54824, 978812, 1.0, "")
+    assert "only for a threshold NNT of 251 or more" in k.core_sentence
+    m = report_adjusted("Stroke", "CEA", "Med", -7.2, -9.4, -5.0, 4.0, design="trial")
+    assert "It would remain clinically meaningful for any threshold NNT of 20 or more." in m.core_sentence
+    z = report_adjusted("Death", "A", "B", 0.2, -0.5, 0.9, 1.0)
+    assert "could not be clinically meaningful at any threshold" in z.core_sentence
+    assert "half and double" not in f.core_sentence
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.floats(-20, 20), st.floats(0.01, 20), st.floats(0.05, 25))
+def test_core_threshold_nnt_is_conservative(lo, width, m):
+    hi = lo + width
+    r = report_adjusted("X", "A", "B", (lo + hi) / 2, lo, hi, m, benefit="increase")
+    s = r.core_sentence
+    mt = re.search(r"threshold NNT of ([\d,]+) or more", s)
+    if lo <= 0 <= hi:
+        assert mt is None and "any threshold" in s
+    elif mt is None:
+        assert "above 10,000,000" in s
+    else:
+        n = int(mt.group(1).replace(",", ""))
+        assert classify(lo / 100, hi / 100, (100 / n) / 100) in ("meaningful_benefit", "meaningful_harm")

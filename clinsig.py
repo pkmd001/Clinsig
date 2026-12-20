@@ -28,7 +28,7 @@ used here, not a re-typed copy.
 """
 from __future__ import annotations
 
-__version__ = "1.2.0"
+__version__ = "1.6.0"
 
 import math
 from dataclasses import dataclass
@@ -85,6 +85,91 @@ def _rule(L, U, M, And: Callable, Or: Callable, Not: Callable) -> dict:
         "inconclusive_harm_possible": And(other, harm_possible, Not(ben_possible)),
         "inconclusive_both_possible": And(other, ben_possible, harm_possible),
     }
+
+
+def _tipping_rule(L, U, M, And: Callable, Or: Callable, Not: Callable) -> dict:
+    """The same categories written as conditions on the MCID (tipping points).
+    Proved equivalent to `_rule` in verify_rule.py."""
+    return {
+        "meaningful_benefit": And(L > 0, M <= L),
+        "meaningful_harm": And(U < 0, M <= -U),
+        "trivial": And(M > -L, M > U),
+    }
+
+
+def tipping_points(lo_pp: float, hi_pp: float) -> dict:
+    """MCIDs (and equivalent threshold NNTs, 100/MCID) at which the
+    classification of a benefit-oriented 95% CI [lo_pp, hi_pp] changes.
+
+    meaningful_benefit_max_mcid: meaningful benefit for any MCID <= this
+        (None if the CI includes 0 or lies on the harm side); equivalently for
+        any threshold NNT >= meaningful_benefit_min_nnt.
+    meaningful_harm_max_mcid: meaningful harm for any MCID <= this; threshold
+        NNT >= meaningful_harm_min_nnh (the threshold NNT applies in either direction).
+    trivial_above_mcid: clinically trivial for any MCID > this; threshold
+        NNT < trivial_below_nnt.
+    Any MCID in between gives an inconclusive result."""
+    if not (math.isfinite(lo_pp) and math.isfinite(hi_pp) and lo_pp <= hi_pp):
+        raise ValueError("need finite lo_pp <= hi_pp")
+    ben = lo_pp if lo_pp > 0 else None
+    harm = -hi_pp if hi_pp < 0 else None
+    triv = max(-lo_pp, hi_pp)
+    inv = lambda m: (100.0 / m) if m and m > 0 else None
+    return {"meaningful_benefit_max_mcid": ben, "meaningful_benefit_min_nnt": inv(ben),
+            "meaningful_harm_max_mcid": harm, "meaningful_harm_min_nnh": inv(harm),
+            "trivial_above_mcid": triv, "trivial_below_nnt": inv(triv)}
+
+
+def _tipping_text(tp: dict, k: int) -> str:
+    # Displayed bounds are rounded conservatively, so every displayed value
+    # really falls in the stated category: "up to" limits are rounded down,
+    # "above"/"below" limits are rounded toward the inconclusive band.
+    k = max(k, 2)
+    def m_down(x):
+        f = math.floor(x * 10 ** k) / 10 ** k
+        return _fmt(f, k) if f > 0 else f"{x:.1e}"
+    def m_up(x):
+        return _fmt(math.ceil(x * 10 ** k) / 10 ** k, k)
+    def n_up(x):                      # "NNT x or more"
+        return f"{math.ceil(x):,}"
+    def n_below(x):                   # "NNT below x" (integers below x qualify)
+        return f"{math.ceil(x):,}" if math.isfinite(x) and x <= 1e7 else "10,000,000"
+    if tp["trivial_above_mcid"] <= 0:
+        return ""
+    t = tp["trivial_above_mcid"]
+    if tp["meaningful_benefit_max_mcid"] is not None:
+        b = tp["meaningful_benefit_max_mcid"]
+        head = (f"a clinically meaningful benefit for any MCID up to {m_down(b)} percentage points "
+                f"(threshold NNT {n_up(100 / b) if 100 / b <= 1e7 else 'above 10,000,000'}{' or more' if 100 / b <= 1e7 else ''}), ")
+    elif tp["meaningful_harm_max_mcid"] is not None:
+        h = tp["meaningful_harm_max_mcid"]
+        head = (f"a clinically meaningful harm for any MCID up to {m_down(h)} percentage points "
+                f"(threshold NNT {n_up(100 / h) if 100 / h <= 1e7 else 'above 10,000,000'}{' or more' if 100 / h <= 1e7 else ''}), ")
+    else:
+        head = ""
+    mid = "inconclusive in between" if head else "inconclusive for any smaller MCID"
+    return (f"Tipping points: the result would be {head}clinically trivial for any MCID above {m_up(t)} "
+            f"percentage points (threshold NNT "
+            f"below {n_below(100 / t)}), and {mid}.")
+
+
+def _threshold_sentence(bL: float, bU: float, cat: str) -> str:
+    """Core-statement sentence giving the threshold NNT at which the result is
+    clinically meaningful (conservatively rounded up, so any NNT at or above the
+    stated value gives a meaningful result)."""
+    if bL > 0:
+        x = 100 / bL if bL > 1e-5 else float("inf")
+    elif bU < 0:
+        x = 100 / -bU if -bU > 1e-5 else float("inf")
+    else:
+        return ("It could not be clinically meaningful at any threshold, "
+                "because the 95% CI includes no difference.")
+    if not math.isfinite(x) or x > 1e7:
+        return "It would be clinically meaningful only for a threshold NNT above 10,000,000."
+    n = math.ceil(x)
+    if cat in ("meaningful_benefit", "meaningful_harm"):
+        return f"It would remain clinically meaningful for any threshold NNT of {n:,} or more."
+    return f"It would be clinically meaningful only for a threshold NNT of {n:,} or more."
 
 
 def _and(*a):
@@ -225,6 +310,8 @@ class Report:
     statistically_significant: bool
     core_sentence: str = ""
     mcid_pp: Optional[float] = None
+    mcid_nnt: Optional[float] = None
+    tipping: Optional[dict] = None
     breakeven_pp: Optional[float] = None
     breakeven_status: Optional[str] = None     # exceeds | includes | below | infeasible
     mcid_below_breakeven: Optional[bool] = None
@@ -311,6 +398,26 @@ def breakeven_threshold(harm_pp: float, weight: float = 1.0) -> float:
     return weight * harm_pp
 
 
+def mcid_from_nnt(nnt: float) -> float:
+    """MCID in percentage points from a threshold number needed to treat:
+    MCID = 100 / NNT (e.g., NNT 50 -> 2 points). Use the threshold NNT judged
+    clinically worthwhile for the stated time horizon, not a study's observed NNT."""
+    if isinstance(nnt, bool) or not (isinstance(nnt, (int, float)) and math.isfinite(nnt) and nnt >= 1):
+        raise ValueError("threshold NNT must be a finite number >= 1")
+    return 100.0 / nnt
+
+
+def _resolve_mcid(mcid_pp, mcid_nnt):
+    if mcid_nnt is None:
+        if mcid_pp is None:
+            raise ValueError("supply mcid_pp or mcid_nnt")
+        return mcid_pp
+    m = mcid_from_nnt(mcid_nnt)
+    if mcid_pp is not None and not math.isclose(mcid_pp, m, rel_tol=1e-9):
+        raise ValueError(f"mcid_pp ({mcid_pp}) conflicts with mcid_nnt ({mcid_nnt} -> {m:g} points); supply one")
+    return m
+
+
 def _breakeven(harm_pp, harm_weight):
     return breakeven_threshold(harm_pp, harm_weight) if harm_pp is not None else None
 
@@ -335,10 +442,8 @@ def _nnt_key(t: str) -> float:
 def _effect_text(raw_d, raw_lo, raw_hi, bd, bL, bU, design, unit1):
     """Patients per additional / avoided event. Direction words come from the
     RAW difference (more or fewer events), never from the benefit orientation."""
-    if design == "trial":
-        return nnt_text(bd, bL, bU)
     if raw_d == 0 or raw_lo <= 0 <= raw_hi:
-        return "association equivalent to " + nnt_text(bd, bL, bU)
+        return nnt_text(bd, bL, bU) if design == "trial" else "association equivalent to " + nnt_text(bd, bL, bU)
     n = _nnt(raw_d)
     a, b = sorted((_nnt(raw_lo), _nnt(raw_hi)), key=_nnt_key)
     word = "additional" if raw_d > 0 else "fewer"
@@ -349,7 +454,8 @@ def _compose(*, outcome, intervention, comparator, p_i, p_c, d_pp, lo_pp, hi_pp,
              estimation_method, ratio_txt, rr_ci, pv, mcid_pp, mcid_source, mcid_status,
              benefit, design, native_unit, annual_volume, k_outcomes, q_value,
              spec_stable, negative_control, replication, decimals,
-             breakeven=None, harm_pp=None, harm_weight=1.0, harm_label=""):
+             breakeven=None, harm_pp=None, harm_weight=1.0, harm_label="", mcid_nnt=None,
+             estimate_type="adjusted"):
     """All effect inputs are in PERCENTAGE POINTS, so classification sees the
     numbers exactly as supplied (no unit round trip)."""
     sign = -1 if benefit == "decrease" else 1
@@ -363,13 +469,15 @@ def _compose(*, outcome, intervention, comparator, p_i, p_c, d_pp, lo_pp, hi_pp,
     rates = (f"{intervention} {_fmt(100*p_i, nd)}% vs {comparator} {_fmt(100*p_c, nd)}%"
              if p_i is not None and p_c is not None else f"{intervention} vs {comparator}")
     if adjusted:
-        lab = f"adjusted absolute risk difference ({estimation_method})" if estimation_method else "adjusted absolute risk difference"
+        base = f"{estimate_type} absolute risk difference" if estimate_type else "absolute risk difference"
+        lab = f"{base} ({estimation_method})" if estimation_method else base
     else:
         lab = "unadjusted absolute risk difference"
     ard = f"{lab} {_fmt(d_pp, k)} percentage points (95% CI {lo_t} to {hi_t})"
     unit = "percentage point" if mcid_pp == 1 else "percentage points"
     article = "an" if mcid_status == "illustrative" else "a"
-    mcid_core = f"{article} {mcid_status} MCID of ±{mcid_pp:g} {unit}" + (f" ({mcid_source})" if mcid_source else "")
+    paren = "; ".join(p for p in ((f"threshold NNT {mcid_nnt:g}" if mcid_nnt is not None else ""), mcid_source) if p)
+    mcid_core = f"{article} {mcid_status} MCID of ±{mcid_pp:g} {unit}" + (f" ({paren})" if paren else "")
     better = f"{'lower' if benefit == 'decrease' else 'higher'} {outcome[0].lower() + outcome[1:]} is better"
     multi = bool(k_outcomes and k_outcomes > 1)
     base_sig = "statistically significant (95% CI excludes 0)" if sig else "not statistically significant (95% CI includes 0)"
@@ -381,8 +489,7 @@ def _compose(*, outcome, intervention, comparator, p_i, p_c, d_pp, lo_pp, hi_pp,
 
     core = [f"{outcome}: {rates}; {ard}" + (f"; {ratio_txt}" if ratio_txt else "") + "."]
     core.append(f"With {mcid_core}, the difference was {base_sig} and {CORE_LABELS[cat]}.")
-    core.append("The classification held at half and double the MCID." if stable else
-                "The classification was sensitive to the MCID chosen.")
+    core.append(_threshold_sentence(bL, bU, cat))
     below = be_status = None
     if breakeven is not None:
         below = mcid_pp < breakeven and not math.isclose(mcid_pp, breakeven)
@@ -407,7 +514,9 @@ def _compose(*, outcome, intervention, comparator, p_i, p_c, d_pp, lo_pp, hi_pp,
              _effect_text(d_pp / 100, lo_pp / 100, hi_pp / 100, bd / 100, bL / 100, bU / 100, design, unit1) + (";" if ratio_txt else ".")]
     if ratio_txt:
         parts.append(ratio_txt + ".")
-    parts.append(f"MCID: ±{mcid_pp:g} {unit}, {mcid_status}" + (f" ({mcid_source})" if mcid_source else "") + f"; {better}.")
+    nnt_txt = (f", derived from a threshold number needed to treat of {mcid_nnt:g} (100/{mcid_nnt:g})"
+               if mcid_nnt is not None else "")
+    parts.append(f"MCID: ±{mcid_pp:g} {unit}, {mcid_status}{nnt_txt}" + (f" ({mcid_source})" if mcid_source else "") + f"; {better}.")
     if breakeven is not None:
         hl = f"{harm_label} " if harm_label else ""
         bu = "point" if breakeven == 1 else "points"
@@ -436,6 +545,10 @@ def _compose(*, outcome, intervention, comparator, p_i, p_c, d_pp, lo_pp, hi_pp,
     else:
         changed = "; at ".join(f"{word[f]} the MCID it becomes {LABELS[v]}" for f, v in alt.items() if v != cat)
         parts.append(f"At {changed}.")
+    tp = tipping_points(bL, bU)
+    tt = _tipping_text(tp, k)
+    if tt:
+        parts.append(tt)
     if multi:
         qt = f"; Benjamini-Hochberg q {fmt_q(q_value)}" if q_value is not None else ""
         parts.append(f"Multiplicity: 1 of {k_outcomes} outcomes tested{qt}.")
@@ -471,7 +584,7 @@ def _compose(*, outcome, intervention, comparator, p_i, p_c, d_pp, lo_pp, hi_pp,
     return Report(sentence=" ".join(parts), category=cat, ard_pp=(d_pp, lo_pp, hi_pp),
                   benefit_oriented_pp=(bd, bL, bU), p_value=pv,
                   statistically_significant=sig, core_sentence=core_sentence,
-                  mcid_pp=mcid_pp, breakeven_pp=breakeven, breakeven_status=be_status,
+                  mcid_pp=mcid_pp, mcid_nnt=mcid_nnt, tipping=tp, breakeven_pp=breakeven, breakeven_status=be_status,
                   mcid_below_breakeven=below)
 
 
@@ -490,7 +603,7 @@ _DESIGNS = ("observational", "trial")
 def report(
     outcome: str, intervention: str, comparator: str,
     x_int: int, n_int: int, x_cmp: int, n_cmp: int,
-    mcid_pp: float, mcid_source: str = "",
+    mcid_pp: Optional[float], mcid_source: str = "",
     benefit: str = "decrease",
     ratio: str = "RR",
     ratio_override: Optional[tuple[str, float, float, float]] = None,
@@ -507,12 +620,14 @@ def report(
     harm_pp: Optional[float] = None,
     harm_weight: float = 1.0,
     harm_label: str = "",
+    mcid_nnt: Optional[float] = None,
 ) -> Report:
     """Statement from unadjusted 2 x 2 counts (independent groups). A ratio
     passed in ratio_override is displayed as supplied (e.g. an adjusted HR) and
     labelled as such; the E-value always uses the unadjusted RR from the counts.
     When both groups have zero events, the RR and E-value are suppressed."""
     _check_counts(x_int, n_int, x_cmp, n_cmp)
+    mcid_pp = _resolve_mcid(mcid_pp, mcid_nnt)
     be = _breakeven(harm_pp, harm_weight)
     _check_common(mcid_pp, benefit, decimals, mcid_status, design)
     x_int, n_int, x_cmp, n_cmp = int(x_int), int(n_int), int(x_cmp), int(n_cmp)
@@ -535,15 +650,17 @@ def report(
                     native_unit=native_unit, annual_volume=annual_volume,
                     k_outcomes=k_outcomes, q_value=q_value, spec_stable=spec_stable,
                     negative_control=negative_control, replication=replication, decimals=decimals,
-                    breakeven=be, harm_pp=harm_pp, harm_weight=harm_weight, harm_label=harm_label)
+                    breakeven=be, harm_pp=harm_pp, harm_weight=harm_weight, harm_label=harm_label,
+                    mcid_nnt=mcid_nnt)
 
 
 def report_adjusted(
     outcome: str, intervention: str, comparator: str,
     ard_pp: float, ci_lower_pp: float, ci_upper_pp: float,
-    mcid_pp: float, mcid_source: str = "",
+    mcid_pp: Optional[float], mcid_source: str = "",
     benefit: str = "decrease",
     estimation_method: Optional[str] = None,
+    estimate_type: str = "adjusted",
     rate_int_pct: Optional[float] = None,
     rate_cmp_pct: Optional[float] = None,
     ratio: Optional[tuple[str, float, float, float]] = None,
@@ -561,6 +678,7 @@ def report_adjusted(
     harm_pp: Optional[float] = None,
     harm_weight: float = 1.0,
     harm_label: str = "",
+    mcid_nnt: Optional[float] = None,
 ) -> Report:
     """Statement from an externally estimated absolute risk difference and 95% CI,
     in percentage points (intervention minus comparator). Classification uses
@@ -568,6 +686,7 @@ def report_adjusted(
     no P value is reconstructed from it (supply the model's P value if needed,
     e.g. for multiplicity adjustment). An E-value is computed only when `ratio`
     is a risk ratio ('RR'); other ratios (HR, OR) are displayed only."""
+    mcid_pp = _resolve_mcid(mcid_pp, mcid_nnt)
     be = _breakeven(harm_pp, harm_weight)
     _check_common(mcid_pp, benefit, decimals, mcid_status, design)
     vals = (ard_pp, ci_lower_pp, ci_upper_pp)
@@ -592,10 +711,12 @@ def report_adjusted(
                     p_i=None if rate_int_pct is None else rate_int_pct / 100,
                     p_c=None if rate_cmp_pct is None else rate_cmp_pct / 100,
                     d_pp=ard_pp, lo_pp=ci_lower_pp, hi_pp=ci_upper_pp, adjusted=True,
-                    estimation_method=estimation_method, ratio_txt=ratio_txt, rr_ci=rr_ci,
+                    estimation_method=estimation_method, estimate_type=estimate_type,
+                    ratio_txt=ratio_txt, rr_ci=rr_ci,
                     pv=p_value, mcid_pp=mcid_pp, mcid_source=mcid_source, mcid_status=mcid_status,
                     benefit=benefit, design=design, native_unit=native_unit,
                     annual_volume=annual_volume, k_outcomes=k_outcomes, q_value=q_value,
                     spec_stable=spec_stable, negative_control=negative_control,
                     replication=replication, decimals=decimals,
-                    breakeven=be, harm_pp=harm_pp, harm_weight=harm_weight, harm_label=harm_label)
+                    breakeven=be, harm_pp=harm_pp, harm_weight=harm_weight, harm_label=harm_label,
+                    mcid_nnt=mcid_nnt)
